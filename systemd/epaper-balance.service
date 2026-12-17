@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh the 2.13" e-Paper with provider balances
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dr
+Group=dr
+SupplementaryGroups=gpio spi
+WorkingDirectory=/home/dr
+Environment=HOME=/home/dr
+Environment=EPD_VERSION=B_V3
+Environment=BALANCE_SERVICE_URL=http://127.0.0.1:4120
+ExecStart=/usr/bin/python3 /home/dr/epaper-balance/epaper/display.py --once
+TimeoutStartSec=120
