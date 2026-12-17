@@ -12,7 +12,9 @@ metadata:
 
 # epaper-balance 项目技能
 
-本仓库 `/home/dr/workspace-hermes/epaper-balance` 是一个**独立 git 仓库**（嵌套在 `workspace-hermes` 下，但自身有 `.git`，与 dsh-balance 仓库无文件混放；dsh-balance 只是外部依赖，部署时单独同步到 pi 的 `/home/dr/dsh-balance` 并只读挂载进容器）。仓库目前无 remote；commit/push 前须得到用户明确批准。本技能已通过 symlink `~/.hermes/skills/epaper-balance` → 仓库 `skills/epaper-balance/` 注册，直接改仓库里的 SKILL.md 即生效。
+本仓库 `/home/dr/workspace-hermes/epaper-balance` 是一个**独立 git 仓库**（嵌套在 `workspace-hermes` 下，但自身有 `.git`，与 dsh-balance 仓库无文件混放；dsh-balance 只是外部依赖，部署时单独同步到 pi 的 `/home/dr/dsh-balance` 并只读挂载进容器）。远端 `origin = git@github.com:yansinan/epaper-balance.git`（main 分支）；commit/push 前须得到用户明确批准。本技能已通过 symlink `~/.hermes/skills/epaper-balance` → 仓库 `skills/epaper-balance/` 注册，直接改仓库里的 SKILL.md 即生效。
+
+pi0wh 也在 tailnet 上（`100.66.66.79` / `pi0wh.tail2e6efb.ts.net`，Tailscale 1.106.6，按 pi0w 的官方 raspbian trixie 源安装）。
 
 功能：pi0wh（Raspberry Pi Zero，192.168.1.79）上每 10 分钟读取 LiteLLM 各家账号余额，画到 Waveshare 2.13" 三色墨水屏（UC8151 212×104 老版 B HAT，`epd2in13b_V3` 驱动，黑+红双平面）。
 
@@ -76,6 +78,7 @@ cd /home/dr/workspace-hermes/epaper-balance && ./scripts/deploy.sh
 - `WEAK_ROW_Y=88`：落在 MM 与 SF 之间的空隙（`P_ROW_TOPS=[28,55,95,127,159]`）。
 - 数值列宽 72px：16px 字 `93% MG` 占 67px 放得下；MM 两行用 13px。
 - 改布局后必须程序化验证：`gutter 列墨迹 == 0`、`第 88 行墨迹 == 0`、ink bbox 在画布内。
+- 用户观察到该弱带在刷屏的“全白相位”会消失、强弱随帧变化 → 这是弱驱动而非断线；可实验同帧双刷（`Clear` → `display` → `display`）或延长静置来控制，但必须拍照片确认最终帧干净后才写进 `display.py`。
 
 排查手法（详见全局技能 `waveshare-epaper-hat` 和其 `references/panel-defect-localization.md`）：
 - 全黑帧：白带还在=死列，淡灰线=弱列；
@@ -91,6 +94,8 @@ cd /home/dr/workspace-hermes/epaper-balance && ./scripts/deploy.sh
 - `/spend/gemini` 当前网关未放行 → GM 行显示 `—`。
 - pi0wh 无 CJK 字体，界面全 ASCII。
 - 告警阈值沿用 dsh-balance：金额 <5 元 / 百分比 ≤20% 走红平面；<1 元 / 0% 红色加粗。
+- `compose.yaml` 改动（如日志限额 `json-file max-size=1m max-file=2`）需要单独 scp 到 pi 的 `/home/dr/epaper-balance/compose.yaml` 并 `docker compose up -d` 重建才生效（`rsync epaper/` 不会同步它）。
+- pi0wh 上的 qwen-quota-bridge 旁路实例在 `/home/dr/qwen-bridge-gateway/`（`qwen-bridge.service` + compose，绑 `100.66.66.79:4101`），生产仍在 x1 的 `100.66.66.249:4101`；迁机/引流见 `litellm-gateway-ops` 的 `references/provider-quota-and-budget-routing.md`。
 
 ## 修改后的验收顺序
 
