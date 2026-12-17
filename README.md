@@ -5,7 +5,7 @@
 - 数据抓取**原样复用** [dsh-balance](https://github.com/yansinan/dsh-balance)：网关优先，回落本地 key、Qwen cookie / Mintgreen 备用账号 / `bl` CLI、MiniMax 平台探测、缓存与脱敏，全部来自它的 `index.js`，本仓库不重写任何 provider 逻辑。
 - 本仓库只加 `balance-service/host-shim.mjs`：给 dsh-balance 的 cordis 插件补一个最小宿主上下文，把它的 `/api/balance` 路由挂到普通 `node:http` 上，跑在 pi0wh 的 `node:20-alpine` 容器里（arm/v6）。
 - 服务常驻 pi0wh（`http://192.168.1.79:4120`），以后所有客户端都可以直接拉 `/api/balance/snapshot`。
-- `epaper/display.py` 每 10 分钟拉快照 → PIL 画 212×104 1-bit 图 → 全刷 → 深睡。
+- `epaper/display.py` 每 10 分钟拉快照 → PIL 画 1-bit 双平面图 → 全刷 → 深睡。默认 **竖屏 104×212 布局**（`EPD_LAYOUT=portrait`），设备立起来放。
 
 ## 架构
 
@@ -24,17 +24,21 @@ LiteLLM gateway http://192.168.1.203/litellm/hermes
         └─ /spend/gemini  (当前 nginx 403，显示 —)
 ```
 
-## 屏幕显示
+## 屏幕显示（竖屏 104×212）
 
 ```
-LiteLLM Balance       14:38
-──────────────────────────
-DS ¥9.90
-MM 5h 14%  W 82%
-SF 1.2%
-QW 95% MG
-GM —
+LiteLLM
+──────────
+DS   ¥9.90
+MM   5h 14%
+     W 82%
+SF   1.2%
+QW   95% MG
+GM   —
+          01:07
 ```
+
+竖屏排版是为了绕开这块旧面板的物理缺陷（见下节"面板弱通道"）：x=24..29 的弱带正好落在标签列(1..23)与数值列(31..102)之间的空白竖缝里，y=88 的弱行落在 MM 与 SF 两块之间的空隙。`EPD_LAYOUT=landscape` 可切回旧版 212×104 横屏（默认 `EPD_ROTATE=180` 只对横屏生效，竖屏默认 0）。
 
 - DS = DeepSeek 账户余额（CNY）
 - MM = MiniMax Token Plan 5 小时 / 周窗口剩余
@@ -66,6 +70,21 @@ Waveshare 2.13inch e-Paper HAT —— 这块板背面只印 `2.13inch e-Paper HA
   - `V3`/`V4` → `epd2in13_V3/V4`：250×122 SSD1680，**BUSY 高有效**（`while busy==1`）
   - 踩过的坑：V4 驱动在板上表现为 init 卡死在复位后的 `ReadBusy`（因为 UC8151 空闲时 BUSY=1，被 SSD1680 驱动当成忙），`init_fast()` 能绕过但刷不出图——**BUSY 极性不匹配是版本判定信号**，不是接线问题。
 - 驱动 `epaper/waveshare_epd/` vendored 自官方仓库 [waveshare/e-Paper](https://github.com/waveshare/e-Paper)（`RaspberryPi_JetsonNano/python/lib/waveshare_epd`，2026-12-17 经 jsdelivr 取 master：`epdconfig.py`、`epd2in13b_V3.py`、`epd2in13d.py`、`epd2in13_V3.py`、`epd2in13_V4.py`、`epd2in13.py`，MIT）。
+
+## 面板弱通道（老面板物理缺陷，2026-12-18 网格测试定位）
+
+这块二手老面板（FPC `WFT0213CZ16`）有固定的弱驱动通道，不是残影、不是渲染 bug：
+
+- **RAM X 23..29**：7 条源极列驱动不足。横屏显示时是一条贯穿全宽的 ~7px 横带（在 Rotate180 布局里盖住 QW 行下半截）；竖屏显示时是 x=24..29 的竖向弱带。
+- **RAM X 79**：1 条源极列弱（横屏时 y=24 那条线缺失）。
+- **RAM Y 88**：1 条栅极行弱（竖屏时 y=88 行）。
+
+定位方法：刷"白底+1px 外框+每 8px 横竖线"的网格图，照片用 PIL 取行/列亮度剖面数缺线和暗带（见 `docs/` 无独立脚本，命令记录在会话里）。实测三色全黑帧下弱带仍隐约可见（弱驱动而非断线）：弱列在浅底上写不上黑 -> 文字"被冲掉"，全黑时只是淡线。
+
+因此布局约束（`render.py` 顶部常量）：
+- 竖屏：`GUTTER_X=(24,30)` 保持空白；所有文字 x 范围避开 24..29（标签 ≤23，数值 ≥31，标题也从 x=30 起）。
+- 竖屏：`WEAK_ROW_Y=88` 落在 MM 与 SF 两个 block 之间的空隙（`P_ROW_TOPS=[28,55,95,127,159]`）。
+- 若换一块完好面板，这两条约束可以直接删掉。
 
 ## Docker（pi0wh / ARMv6）
 
@@ -102,7 +121,7 @@ docker pull node:20-alpine        # 官方镜像带 linux/arm/v6
 - `compose.yaml` — `node:20-alpine` 运行 balance-service
 - `balance-service/host-shim.mjs` — dsh-balance 宿主 shim（只提供 ctx + HTTP 外壳）
 - `epaper/display.py` — 取快照 + 刷屏（支持 `--preview out.png`、`--loop SECONDS`）
-- `epaper/render.py` — 212×104 渲染（全 ASCII）
+- `epaper/render.py` — 渲染（默认竖屏 104×212；`EPD_LAYOUT=landscape` 可切 212×104）
 - `epaper/waveshare_epd/` — 官方驱动
 - `systemd/epaper-balance.service` + `.timer` — 每 10 分钟刷一次
 - `scripts/deploy.sh` — 部署脚本
@@ -112,7 +131,7 @@ docker pull node:20-alpine        # 官方镜像带 linux/arm/v6
 - 墨水屏建议 ≥180s 刷新间隔；默认 10 分钟一次全刷（清屏）+ `sleep()` 深睡。
 - pi0wh 无中文字体，界面全 ASCII。
 - 每次刷新前先 `Clear()` 清底再 `display()`（避免残影灰带），整轮约 60–70s；systemd oneshot `TimeoutStartSec=120` 兜底 BUSY 卡死。
-- 屏幕在壳里是倒装的：`EPD_ROTATE=180`（默认）在刷屏前翻转两个平面；`EPD_ROTATE=0` 可关。
+- 横屏布局时屏幕在壳里是倒装的：`EPD_ROTATE=180`（横屏默认）在刷屏前翻转两个平面；竖屏默认 0；`EPD_ROTATE` 支持 0/90/180/270。竖屏需把设备立起来放（实测照片确认正立）。
 - 告警色用面板红平面：沿用 dsh-balance 阈值（DeepSeek/Gemini <5 元、百分比 ≤20% 显示红色；<1 元 / 0% 红色加粗）。
 - dsh-balance 升到 v1.9.0：新增 `gateway/quota_all.py`（LiteLLM 里挂 `/quota/all` 一次返回各家原始响应，别名 `/quota`，nginx 60s 共享缓存）和无前缀额度端点；`/quota/all` 与 `/spend/gemini` 需重启 serverhome 的 LiteLLM 后才会出现。
 - `/spend/gemini` 经 nginx 403（serverhome 侧需加 location 放行），修好后 GM 行自动出现金额。

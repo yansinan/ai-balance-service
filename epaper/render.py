@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Render a dsh-balance snapshot onto the Waveshare 2.13" e-Paper (212x104, 3-color).
+"""Render a dsh-balance snapshot onto the Waveshare 2.13" e-Paper (UC8151 3-color).
 
-Board: UC8151-family 212x104 three-color panel (epd2in13b_V3 driver). Two
-bit-planes are produced: normal text goes on the black plane, warning values go
-on the red plane using dsh-balance's own thresholds (wallet < 5 CNY, percent
-<= 20%). The snapshot is the JSON served by dsh-balance's /api/balance route.
+Board: old Waveshare 2.13" e-Paper HAT (B) with a UC8151/IL0373-family
+212x104 three-color panel (epd2in13b_V3 driver). Two bit-planes are produced:
+normal text goes on the black plane, warning values go on the red plane using
+dsh-balance's own thresholds (wallet < 5 CNY, percent <= 20%).
+
+Layouts (env EPD_LAYOUT):
+  portrait   104x212, the default. The panel on this unit has 7 weak source
+             channels at RAM X 23..29 (a horizontal band in landscape view),
+             so the portrait layout keeps canvas columns x=24..29 empty as a
+             fixed gutter between the label column (x 2..22) and the value
+             column (x 31..102). RAM Y 88 (one weak gate row) is kept in the
+             gap between the MM and SF blocks.
+  landscape  212x104, the original layout (kept for reference / other panels).
 
 Preview without touching the panel:
     python3 render.py snapshot.json preview.png
@@ -12,19 +21,31 @@ Preview without touching the panel:
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-WIDTH, HEIGHT = 212, 104
+LAYOUT = os.environ.get("EPD_LAYOUT", "portrait").lower()
+if LAYOUT not in ("portrait", "landscape"):
+    LAYOUT = "portrait"
+if LAYOUT == "portrait":
+    WIDTH, HEIGHT = 104, 212
+else:
+    WIDTH, HEIGHT = 212, 104
+
+# Weak channels measured on this panel (portrait canvas coordinates).
+GUTTER_X = (24, 30)   # x 24..29: weak source channels, keep empty in portrait
+WEAK_ROW_Y = 88       # weak gate row: keep in the block gap in portrait
 
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 SYMBOLS = {"CNY": "¥", "USD": "$"}
 
+# landscape metrics
 TITLE_FONT_SIZE = 11
 ROW_FONT_SIZE = 13
 ROW_STEP = 17
@@ -32,6 +53,20 @@ ROW_TOP = 16
 LABEL_X = 3
 VALUE_X = 32
 RULE_Y = 14
+
+# portrait metrics
+P_MARGIN = 2
+P_LABEL_X = 1      # labels (bold 11, max 22px) stay left of the weak gutter
+P_VALUE_X = 31     # values start right of the gutter (x 24..29 empty)
+P_TITLE_X = 30     # title lives in the right column; avoids the gutter too
+P_TITLE_Y = 2
+P_RULE_Y = 18
+P_CLOCK_Y = 193
+P_TITLE_SIZE = 11
+P_LABEL_SIZE = 11
+P_VALUE_SIZE = 16
+P_MM_VALUE_SIZE = 13
+P_ROW_TOPS = [28, 55, 95, 127, 159]  # DS, MM | row 88 in gap | SF, QW, GM
 
 NORMAL, WARN, DANGER = 0, 1, 2
 # Same thresholds as dsh-balance's client.js (MONEY_WARN/DANGER, PERCENT_WARN).
@@ -162,8 +197,46 @@ def _fetched_clock(snapshot: dict) -> str:
     return datetime.now().strftime("%H:%M")
 
 
-def render_planes(snapshot: dict) -> tuple[Image.Image, Image.Image]:
-    """Draw the 5-provider board as 1-bit (black plane, red plane) 212x104 images."""
+def _draw_text(black_draw, red_draw, xy, text, font, level) -> None:
+    if level == NORMAL:
+        black_draw.text(xy, text, font=font, fill=0)
+    elif level == WARN:
+        red_draw.text(xy, text, font=font, fill=0)
+    else:
+        red_draw.text(xy, text, font=font, fill=0)
+
+
+def _render_portrait(snapshot: dict) -> tuple[Image.Image, Image.Image]:
+    black = Image.new("1", (WIDTH, HEIGHT), 255)
+    red = Image.new("1", (WIDTH, HEIGHT), 255)
+    black_draw = ImageDraw.Draw(black)
+    red_draw = ImageDraw.Draw(red)
+
+    title_font = _font(FONT_BOLD, P_TITLE_SIZE)
+    label_font = _font(FONT_BOLD, P_LABEL_SIZE)
+    value_font = _font(FONT_REG, P_VALUE_SIZE)
+    mm_font = _font(FONT_REG, P_MM_VALUE_SIZE)
+
+    black_draw.text((P_TITLE_X, P_TITLE_Y), "LiteLLM", font=title_font, fill=0)
+    black_draw.line([(P_TITLE_X, P_RULE_Y), (WIDTH - P_MARGIN, P_RULE_Y)], fill=0, width=1)
+    clock_font = _font(FONT_REG, 10)
+    black_draw.text((WIDTH - P_MARGIN, P_CLOCK_Y), _fetched_clock(snapshot), font=clock_font, fill=0, anchor="ra")
+
+    for index, (label, value, level) in enumerate(rows_from_snapshot(snapshot)):
+        top = P_ROW_TOPS[index]
+        black_draw.text((P_LABEL_X, top + 6), label, font=label_font, fill=0)
+        if label == "MM" and " " in value:
+            # two windows: "5h 93%  W 80%" -> one window per line
+            first, second = value.split("  ", 1) if "  " in value else value.rsplit(" ", 1)
+            _draw_text(black_draw, red_draw, (P_VALUE_X, top + 1), first.strip(), mm_font, level)
+            _draw_text(black_draw, red_draw, (P_VALUE_X, top + 16), second.strip(), mm_font, level)
+        else:
+            _draw_text(black_draw, red_draw, (P_VALUE_X, top + 1), value, value_font, level)
+
+    return black, red
+
+
+def _render_landscape(snapshot: dict) -> tuple[Image.Image, Image.Image]:
     black = Image.new("1", (WIDTH, HEIGHT), 255)
     red = Image.new("1", (WIDTH, HEIGHT), 255)
     black_draw = ImageDraw.Draw(black)
@@ -190,38 +263,59 @@ def render_planes(snapshot: dict) -> tuple[Image.Image, Image.Image]:
     return black, red
 
 
+def render_planes(snapshot: dict) -> tuple[Image.Image, Image.Image]:
+    """Draw the 5-provider board as 1-bit (black plane, red plane) images."""
+    if LAYOUT == "portrait":
+        return _render_portrait(snapshot)
+    return _render_landscape(snapshot)
+
+
 def render_error_plane(message: str) -> Image.Image:
     """Black plane frame saying the balance-service could not be reached."""
     black = Image.new("1", (WIDTH, HEIGHT), 255)
     draw = ImageDraw.Draw(black)
-    title_font = _font(FONT_BOLD, TITLE_FONT_SIZE)
-    body_font = _font(FONT_REG, 12)
+    title_font = _font(FONT_BOLD, P_TITLE_SIZE if LAYOUT == "portrait" else TITLE_FONT_SIZE)
+    body_font = _font(FONT_REG, 11 if LAYOUT == "portrait" else 12)
 
-    draw.text((LABEL_X, 1), "LiteLLM Balance", font=title_font, fill=0)
-    draw.text((WIDTH - 3, 1), datetime.now().strftime("%H:%M"), font=title_font, fill=0, anchor="ra")
-    draw.line([(2, RULE_Y), (WIDTH - 3, RULE_Y)], fill=0, width=1)
-    draw.text((LABEL_X, 24), "balance-service unreachable", font=title_font, fill=0)
-    y = 44
-    for line in message.splitlines()[:1]:
+    top = P_TITLE_Y if LAYOUT == "portrait" else 1
+    rule_y = P_RULE_Y if LAYOUT == "portrait" else RULE_Y
+    margin = P_MARGIN if LAYOUT == "portrait" else LABEL_X
+
+    draw.text((margin, top), "LiteLLM" if LAYOUT == "portrait" else "LiteLLM Balance", font=title_font, fill=0)
+    draw.text((WIDTH - margin, top), datetime.now().strftime("%H:%M"), font=title_font, fill=0, anchor="ra")
+    draw.line([(margin, rule_y), (WIDTH - margin, rule_y)], fill=0, width=1)
+
+    y = rule_y + 12
+    max_width = WIDTH - 2 * margin
+    for line in ["balance-service", "unreachable"] + message.splitlines()[:2]:
         words = line.split()
         current = ""
+        wrapped = [] if words else [line]
         for word in words:
             candidate = f"{current} {word}".strip()
-            if draw.textlength(candidate, font=body_font) <= WIDTH - 2 * LABEL_X:
+            if draw.textlength(candidate, font=body_font) <= max_width:
                 current = candidate
             else:
-                draw.text((LABEL_X, y), current, font=body_font, fill=0)
-                y += 15
+                wrapped.append(current)
                 current = word
         if current:
-            draw.text((LABEL_X, y), current, font=body_font, fill=0)
+            wrapped.append(current)
+        for piece in wrapped:
+            if draw.textlength(piece, font=body_font) > max_width:
+                piece = piece[: max(1, len(piece) // 2)]
+            draw.text((margin, y), piece, font=body_font, fill=0)
             y += 15
+            if y > HEIGHT - 14:
+                break
+        if y > HEIGHT - 14:
+            break
     return black
 
 
 def to_preview(black: Image.Image, red: Image.Image | None = None) -> Image.Image:
     """RGB composite for human inspection (red plane painted dark red)."""
-    rgb = Image.new("RGB", (WIDTH, HEIGHT), (255, 255, 255))
+    size = black.size
+    rgb = Image.new("RGB", size, (255, 255, 255))
 
     def mask_of(plane: Image.Image) -> Image.Image:
         return plane.convert("L").point(lambda value: 255 if value < 128 else 0)
@@ -240,4 +334,4 @@ if __name__ == "__main__":
     snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
     black_plane, red_plane = render_planes(snapshot)
     to_preview(black_plane, red_plane).save(out_path)
-    print(f"wrote {out_path}")
+    print(f"wrote {out_path} ({LAYOUT} {black_plane.size})")

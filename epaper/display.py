@@ -32,11 +32,13 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from render import render_planes, render_error_plane, to_preview  # noqa: E402
+from render import LAYOUT, render_planes, render_error_plane, to_preview  # noqa: E402
 
 SERVICE_URL = os.environ.get("BALANCE_SERVICE_URL", "http://127.0.0.1:4120")
 DEFAULT_VERSION = os.environ.get("EPD_VERSION", "B_V3")
-ROTATE = os.environ.get("EPD_ROTATE", "180")
+# Landscape canvas is rotated 180 (board sits upside-down in its case);
+# portrait canvas maps 1:1 to the native panel axes when the board stands upright.
+ROTATE = os.environ.get("EPD_ROTATE", "0" if LAYOUT == "portrait" else "180")
 FETCH_TIMEOUT = 60
 
 # version -> (driver module, two-buffer display(black, red)?)
@@ -62,10 +64,21 @@ def fetch_snapshot(base_url: str, timeout: int = FETCH_TIMEOUT) -> dict:
         return json.load(response)
 
 
+_TRANSPOSE = {
+    "0": None,
+    "90": Image.Transpose.ROTATE_90,
+    "180": Image.Transpose.ROTATE_180,
+    "270": Image.Transpose.ROTATE_270,
+}
+
+
 def _rotated(plane: Image.Image | None) -> Image.Image | None:
-    if plane is None or ROTATE != "180":
+    if plane is None:
         return plane
-    return plane.transpose(Image.Transpose.ROTATE_180)
+    transpose = _TRANSPOSE.get(ROTATE)
+    if transpose is None:
+        return plane
+    return plane.transpose(transpose)
 
 
 def show(black: Image.Image, red: Image.Image | None, version: str) -> None:
