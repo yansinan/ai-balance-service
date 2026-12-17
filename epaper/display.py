@@ -13,6 +13,7 @@ Environment:
     BALANCE_SERVICE_URL   default http://127.0.0.1:4120
     EPD_VERSION           B_V3 (default: 212x104 UC8151 3-color, 2.13" HAT (B) old/V3),
                           D (212x104 UC8151 B/W), V3/V4 (250x122 SSD1680)
+    EPD_ROTATE            180 (default; the board sits upside-down in its case) or 0
 """
 from __future__ import annotations
 
@@ -31,10 +32,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from render import render, render_error  # noqa: E402
+from render import render_planes, render_error_plane, to_preview  # noqa: E402
 
 SERVICE_URL = os.environ.get("BALANCE_SERVICE_URL", "http://127.0.0.1:4120")
 DEFAULT_VERSION = os.environ.get("EPD_VERSION", "B_V3")
+ROTATE = os.environ.get("EPD_ROTATE", "180")
 FETCH_TIMEOUT = 60
 
 # version -> (driver module, two-buffer display(black, red)?)
@@ -60,17 +62,27 @@ def fetch_snapshot(base_url: str, timeout: int = FETCH_TIMEOUT) -> dict:
         return json.load(response)
 
 
-def show(image, version: str) -> None:
+def _rotated(plane: Image.Image | None) -> Image.Image | None:
+    if plane is None or ROTATE != "180":
+        return plane
+    return plane.transpose(Image.Transpose.ROTATE_180)
+
+
+def show(black: Image.Image, red: Image.Image | None, version: str) -> None:
     module, two_buffer = load_driver(version)
+    black = _rotated(black)
+    red = _rotated(red)
     epd = module.EPD()
     epd.init()
+    # Clear first: the panel's previous image must be wiped before a full rewrite,
+    # otherwise transitions can leave gray ghost bands.
     if two_buffer:
-        # Three-color panel: black plane carries the text, red plane stays white.
-        white = Image.new("1", image.size, 255)
-        epd.display(epd.getbuffer(image), epd.getbuffer(white))
+        epd.Clear()
+        red_plane = red if red is not None else Image.new("1", black.size, 255)
+        epd.display(epd.getbuffer(black), epd.getbuffer(red_plane))
     else:
         epd.Clear(0xFF)
-        epd.display(epd.getbuffer(image))
+        epd.display(epd.getbuffer(black))
     time.sleep(2)  # let the panel settle before deep sleep
     epd.sleep()
 
@@ -87,19 +99,18 @@ def main() -> int:
         started = time.time()
         try:
             snapshot = fetch_snapshot(SERVICE_URL)
-            image = render(snapshot)
+            black_plane, red_plane = render_planes(snapshot)
         except Exception as error:  # noqa: BLE001 - error frame beats a crash loop
             message = f"{type(error).__name__}: {error}"
-            image = render_error(message)
-            snapshot = None
+            black_plane, red_plane = render_error_plane(message), None
             print(f"ERROR {message}", flush=True)
 
         if args.preview:
-            image.save(args.preview)
+            to_preview(black_plane, red_plane).save(args.preview)
             print(f"wrote {args.preview}", flush=True)
             return 0
 
-        show(image, args.version)
+        show(black_plane, red_plane, args.version)
         print(f"updated at {time.strftime('%Y-%m-%d %H:%M:%S')}", flush=True)
 
         if args.loop is None:
