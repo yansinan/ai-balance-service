@@ -2,10 +2,11 @@
 
 Provider balance / quota aggregation and normalization service behind LiteLLM.
 
-This repository started as `epaper-balance` (the Waveshare e-Paper dashboard on
-pi0wh) and was forked to become the standalone balance service. The e-Paper
-renderer remains in `epaper/` as one consumer, but the main deliverable is now
-the Node service in `src/`.
+This repository started as a fork of `epaper-balance` and is now the standalone
+balance service. The e-Paper client lives in its own repository
+[`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
+(`feat/epaper-only` branch). Only the service code, compose file, README and
+project skill remain here.
 
 ## Ownership
 
@@ -97,17 +98,7 @@ On pi0wh the legacy `balance-service` container was replaced by
 `ai-balance-service`; its old container was stopped (not deleted) for rollback.
 `/var/lib/...` state is not used.
 
-The repository still carries the old e-Paper renderer (`epaper/`), its systemd
-timer and the original host shim (`balance-service/host-shim.mjs`, legacy
-reference) from the fork. The cleaned e-Paper repository is now maintained at
+The e-Paper renderer lives in
 [`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
-(`feat/epaper-only` branch), where it calls `/quota` and keeps only the panel
-driver/renderer/timer.
-
-## e-Paper (legacy consumer, unchanged hardware notes)
-
-Waveshare 2.13" UC8151 212×104 three-colour HAT on pi0wh; `epaper/display.py`
-runs from the systemd timer every 10 minutes and reads the local compatibility
-snapshot. See git history / previous `epaper-balance` README for the detailed
-panel wiring and weak-channel layout notes; those layout constraints still apply
-if the renderer is changed.
+(`feat/epaper-only` branch), which consumes `/quota` and owns only the panel
+driver, renderer and systemd timer.
