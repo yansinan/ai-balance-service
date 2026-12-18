@@ -1,138 +1,112 @@
-# epaper-balance
+# ai-balance-service
 
-在 Waveshare 2.13inch e-Paper HAT（实测为 UC8151 系列 212×104 三色板，跑 `epd2in13b_V3` 驱动；黑平面画正文，红平面画告警值）上显示各家模型账号余额/额度。
+Provider balance / quota aggregation and normalization service behind LiteLLM.
 
-- 数据抓取**原样复用** [dsh-balance](https://github.com/yansinan/dsh-balance)：网关优先，回落本地 key、Qwen cookie / Mintgreen 备用账号 / `bl` CLI、MiniMax 平台探测、缓存与脱敏，全部来自它的 `index.js`，本仓库不重写任何 provider 逻辑。
-- 本仓库只加 `balance-service/host-shim.mjs`：给 dsh-balance 的 cordis 插件补一个最小宿主上下文，把它的 `/api/balance` 路由挂到普通 `node:http` 上，跑在 pi0wh 的 `node:20-alpine` 容器里（arm/v6）。
-- 服务常驻 pi0wh（`http://192.168.1.79:4120`），以后所有客户端都可以直接拉 `/api/balance/snapshot`。
-- `epaper/display.py` 每 10 分钟拉快照 → PIL 画 1-bit 双平面图 → 全刷 → 深睡。默认 **竖屏 104×212 布局**（`EPD_LAYOUT=portrait`），设备立起来放。
+This repository started as `epaper-balance` (the Waveshare e-Paper dashboard on
+pi0wh) and was forked to become the standalone balance service. The e-Paper
+renderer remains in `epaper/` as one consumer, but the main deliverable is now
+the Node service in `src/`.
 
-## 架构
+## Ownership
+
+- **LiteLLM** is the only owner of provider inference API keys and the only egress
+  for provider calls. It exposes the raw pass-through routes (`/balance/deepseek`,
+  `/quota/minimax`, `/quota/stepfun`, `/quota/qwen`, `/spend/gemini`).
+- **ai-balance-service** holds **no API keys**. It only requests the LiteLLM HTTPS
+  gateway (`LITELLM_BASE_URL`), normalizes each provider's raw payload, and serves
+  a single snapshot. The Qwen console Cookie is not an API key; it remains in the
+  Qwen bridge on the balance side, behind LiteLLM's `/quota/qwen` route.
+- **nginx** is the public entry and cache/failover layer.
+- **DSH plugin** only consumes `/quota` and renders it.
+
+## Request flow
 
 ```
-epaper/display.py (pi0wh host, python3 + GPIO, systemd timer 10min)
-   GET http://127.0.0.1:4120/api/balance/snapshot
+DSH plugin / any consumer
+  → https://litellm.tail2e6efb.ts.net/quota
+      external nginx
+        ├─ LiteLLM /quota (registered pass-through)
+        │     → http://serverhome.tail2e6efb.ts.net:8081/_ai-balance/quota
+        │           internal nginx (not container-network dependent):
+        │             cache 60s → pi0wh:4120 (primary) → x1tablet:4120 (backup)
         │
-balance-service 容器 (node:20-alpine, pi0wh :4120)
-   host-shim.mjs ← import dsh-balance/index.js（原样）
-        │  gateway 优先，失败回落本地凭据
-LiteLLM gateway http://192.168.1.203/litellm/hermes
-        ├─ /balance/deepseek
-        ├─ /quota/minimax
-        ├─ /quota/stepfun
-        ├─ /quota/qwen
-        └─ /spend/gemini  (当前 nginx 403，显示 —)
+        └─ fallback if LiteLLM /quota is missing (404) or unavailable:
+              → http://127.0.0.1:8081/_ai-balance/quota (same internal nginx)
 ```
 
-## 屏幕显示（竖屏 104×212）
+Each ai-balance-service replica calls LiteLLM's raw routes through
+`https://litellm.tail2e6efb.ts.net`, so the same service keeps working after
+LiteLLM moves off serverhome (the pass-through target only uses the tailnet
+hostname, never the Docker network name).
 
+## API
+
+- `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, gemini } }`
+- `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
+  on the LiteLLM edge.
+- `GET /api/balance/snapshot` → legacy flattened shape for the e-Paper display
+  during migration.
+- `GET /healthz` → `{ ok, service, version, schema, upstream, providers }`
+
+Each provider object keeps the existing dsh-balance field names so the display
+clients need minimal changes: `status`, `kind`, `topUpUrl`, `wallets` / `models`
+/ `windows` / `credits` / `remainingPercent`, `reason` on failure. Every provider
+fails independently; a total failure of the service returns 5xx so nginx can
+fail over.
+
+## Extending
+
+Add a provider by dropping a module in `src/providers/` that exports:
+
+```js
+export default {
+  id: 'provider-id',
+  displayName: 'Provider',
+  async read({ refresh }) {
+    // callGateway(...) → normalize → return normalized provider object
+  },
+}
 ```
-LiteLLM
-──────────
-DS   ¥9.90
-MM   5h 14%
-     W 82%
-SF   1.2%
-QW   95% MG
-GM   —
-          01:07
-```
 
-竖屏排版是为了绕开这块旧面板的物理缺陷（见下节"面板弱通道"）：x=24..29 的弱带正好落在标签列(1..23)与数值列(31..102)之间的空白竖缝里，y=88 的弱行落在 MM 与 SF 两块之间的空隙。`EPD_LAYOUT=landscape` 可切回旧版 212×104 横屏（默认 `EPD_ROTATE=180` 只对横屏生效，竖屏默认 0）。
+then register it in `src/providers/index.mjs`. The HTTP server, nginx and
+display clients do not need provider-specific code changes.
 
-- DS = DeepSeek 账户余额（CNY）
-- MM = MiniMax Token Plan 5 小时 / 周窗口剩余
-- SF = StepFun 订阅 Credits 剩余
-- QW = Qwen Token Plan 剩余（MG = Mintgreen 备用账号）
-- GM = Gemini 月度预算剩余（网关未挂 `/spend/gemini` 时显示 —）
+## Environment
 
-## 硬件与接线
-
-Waveshare 2.13inch e-Paper HAT —— 这块板背面只印 `2.13inch e-Paper HAT`（无 V 号），实测是 **UC8151 系 212×104 三色老版**（FPC 型号 `WF10213C216`/WFT0213CZ16，`epd2in13b_V3` 驱动一次刷通，刷新时 BUSY 低约 26s）。
-8PIN 直插 40PIN 排针（Pi Zero 需焊排针，或 8PIN 排线）：
-
-| e-Paper | 树莓派 BCM GPIO | 40PIN 物理脚 |
+| Variable | Default | Purpose |
 |---|---|---|
-| VCC | 3.3V | 1 |
-| GND | GND | 6 |
-| DIN | GPIO10 (MOSI) | 19 |
-| CLK | GPIO11 (SCLK) | 23 |
-| CS | GPIO8 (CE0) | 24 |
-| DC | GPIO25 | 22 |
-| RST | GPIO17 | 11 |
-| BUSY | GPIO24 | 18 |
+| `LITELLM_BASE_URL` | `https://litellm.tail2e6efb.ts.net` | single provider data source |
+| `BALANCE_HOST` / `BALANCE_PORT` | `0.0.0.0` / `4120` | service listener |
+| `BALANCE_UPSTREAM_TIMEOUT_MS` | `15000` | per-provider gateway timeout |
+| `BALANCE_NODE_IMAGE` | `node:20-alpine` | pi0wh armv6 image; use `node:24-alpine` on x1tablet |
 
-- SPI：`/boot/firmware/config.txt` 里 `dtparam=spi=on`（已启用），重启后存在 `/dev/spidev0.0`；`dtoverlay=nospi10` 只在 `[pi5]` 段，对 Pi Zero 无影响。
-- 依赖：`python3-pil`、`python3-spidev`、`python3-gpiozero`、`fonts-dejavu-core`（apt），用户 `dr` 在 `spi`/`gpio` 组。
-- 版本/驱动对应（`display.py` 的 `DRIVERS`，env `EPD_VERSION`）：
-  - `B_V3`（默认）→ `epd2in13b_V3`：212×104 UC8151 三色（黑+红两平面），**BUSY 低有效**（`while busy==0` 等刷新结束），全刷 ~26s
-  - `D` → `epd2in13d`：212×104 UC8151 黑白，BUSY 低有效
-  - `V3`/`V4` → `epd2in13_V3/V4`：250×122 SSD1680，**BUSY 高有效**（`while busy==1`）
-  - 踩过的坑：V4 驱动在板上表现为 init 卡死在复位后的 `ReadBusy`（因为 UC8151 空闲时 BUSY=1，被 SSD1680 驱动当成忙），`init_fast()` 能绕过但刷不出图——**BUSY 极性不匹配是版本判定信号**，不是接线问题。
-- 驱动 `epaper/waveshare_epd/` vendored 自官方仓库 [waveshare/e-Paper](https://github.com/waveshare/e-Paper)（`RaspberryPi_JetsonNano/python/lib/waveshare_epd`，2026-12-17 经 jsdelivr 取 master：`epdconfig.py`、`epd2in13b_V3.py`、`epd2in13d.py`、`epd2in13_V3.py`、`epd2in13_V4.py`、`epd2in13.py`，MIT）。
+No provider key, cookie or `bl` CLI is mounted into this container. Qwen Cookie
+stays in the balance-side Qwen bridge that LiteLLM calls.
 
-## 面板弱通道（老面板物理缺陷，2026-12-18 网格测试定位）
-
-这块二手老面板（FPC `WFT0213CZ16`）有固定的弱驱动通道，不是残影、不是渲染 bug：
-
-- **RAM X 23..29**：7 条源极列驱动不足。横屏显示时是一条贯穿全宽的 ~7px 横带（在 Rotate180 布局里盖住 QW 行下半截）；竖屏显示时是 x=24..29 的竖向弱带。
-- **RAM X 79**：1 条源极列弱（横屏时 y=24 那条线缺失）。
-- **RAM Y 88**：1 条栅极行弱（竖屏时 y=88 行）。
-
-定位方法：刷"白底+1px 外框+每 8px 横竖线"的网格图，照片用 PIL 取行/列亮度剖面数缺线和暗带（见 `docs/` 无独立脚本，命令记录在会话里）。实测三色全黑帧下弱带仍隐约可见（弱驱动而非断线）：弱列在浅底上写不上黑 -> 文字"被冲掉"，全黑时只是淡线。
-
-因此布局约束（`render.py` 顶部常量）：
-- 竖屏：`GUTTER_X=(24,30)` 保持空白；所有文字 x 范围避开 24..29（标签 ≤23，数值 ≥31，标题也从 x=30 起）。
-- 竖屏：`WEAK_ROW_Y=88` 落在 MM 与 SF 两个 block 之间的空隙（`P_ROW_TOPS=[28,55,95,127,159]`）。
-- 若换一块完好面板，这两条约束可以直接删掉。
-
-## Docker（pi0wh / ARMv6）
-
-Docker 官方包已不支持 ARMv6，所以用 Raspbian trixie 自带的 armhf 包：
+## Deploy
 
 ```sh
-sudo apt-get install -y docker.io docker-compose
-sudo usermod -aG docker dr        # 重新登录后免 sudo
-sudo systemctl enable --now docker
-docker pull node:20-alpine        # 官方镜像带 linux/arm/v6
+# x1tablet (node:24-alpine already present)
+BALANCE_NODE_IMAGE=node:24-alpine docker compose up -d
+
+# pi0wh (armv6; node:20-alpine)
+docker compose up -d
 ```
 
-容器不自定义镜像：`node:20-alpine` 直接挂载 `balance-service/`（shim）和 `/home/dr/dsh-balance`（index.js）运行。
+On pi0wh the legacy `balance-service` container was replaced by
+`ai-balance-service`; its old container was stopped (not deleted) for rollback.
+`/var/lib/...` state is not used.
 
-## 部署
+The repository also contains the e-Paper renderer (`epaper/`), its systemd
+timer and the original host shim (`balance-service/host-shim.mjs`, legacy
+reference). The e-Paper `display.py` still reads
+`http://127.0.0.1:4120/api/balance/snapshot`; that compatibility path is kept by
+the new service.
 
-```sh
-./scripts/deploy.sh                 # rsync 到 dr@192.168.1.79 + docker compose up + 装 timer
-```
+## e-Paper (legacy consumer, unchanged hardware notes)
 
-凭据（本地回退；网关优先，可全空）：
-- `~/.config/balance-service/credentials.env`（chmod 600），参考 `balance-service/credentials.env.example`
-- Qwen cookie 文件 `~/.dsh/qwen-console-cookie`、`~/.dsh/qwen-console-cookie-mintgreen`
-- `deploy.sh` 只创建空占位文件，真实值需手动放（从持有凭据的机器 scp）。
-
-## 接口
-
-- `GET http://192.168.1.79:4120/healthz` → `{"ok":true,"routes":["/api/balance"]}`
-- `GET http://192.168.1.79:4120/api/balance/snapshot` → dsh-balance 快照 JSON
-- `GET .../api/balance/snapshot?refresh=1` → 跳过 60s 缓存
-
-## 文件
-
-- `compose.yaml` — `node:20-alpine` 运行 balance-service
-- `balance-service/host-shim.mjs` — dsh-balance 宿主 shim（只提供 ctx + HTTP 外壳）
-- `epaper/display.py` — 取快照 + 刷屏（支持 `--preview out.png`、`--loop SECONDS`）
-- `epaper/render.py` — 渲染（默认竖屏 104×212；`EPD_LAYOUT=landscape` 可切 212×104）
-- `epaper/waveshare_epd/` — 官方驱动
-- `systemd/epaper-balance.service` + `.timer` — 每 10 分钟刷一次
-- `scripts/deploy.sh` — 部署脚本
-
-## 注意
-
-- 墨水屏建议 ≥180s 刷新间隔；默认 10 分钟一次全刷（清屏）+ `sleep()` 深睡。
-- pi0wh 无中文字体，界面全 ASCII。
-- 每次刷新前先 `Clear()` 清底再 `display()`（避免残影灰带），整轮约 60–70s；systemd oneshot `TimeoutStartSec=120` 兜底 BUSY 卡死。
-- 横屏布局时屏幕在壳里是倒装的：`EPD_ROTATE=180`（横屏默认）在刷屏前翻转两个平面；竖屏默认 0；`EPD_ROTATE` 支持 0/90/180/270。竖屏需把设备立起来放（实测照片确认正立）。
-- 告警色用面板红平面：沿用 dsh-balance 阈值（DeepSeek/Gemini <5 元、百分比 ≤20% 显示红色；<1 元 / 0% 红色加粗）。
-- dsh-balance 升到 v1.9.0：新增 `gateway/quota_all.py`（LiteLLM 里挂 `/quota/all` 一次返回各家原始响应，别名 `/quota`，nginx 60s 共享缓存）和无前缀额度端点；`/quota/all` 与 `/spend/gemini` 需重启 serverhome 的 LiteLLM 后才会出现。
-- `/spend/gemini` 经 nginx 403（serverhome 侧需加 location 放行），修好后 GM 行自动出现金额。
-- 4120 端口绑定在 LAN 上（0.0.0.0），仅家庭内网可见；余额数据不是密钥，但如不放心可改 compose 的 ports 绑定。
+Waveshare 2.13" UC8151 212×104 three-colour HAT on pi0wh; `epaper/display.py`
+runs from the systemd timer every 10 minutes and reads the local compatibility
+snapshot. See git history / previous `epaper-balance` README for the detailed
+panel wiring and weak-channel layout notes; those layout constraints still apply
+if the renderer is changed.
