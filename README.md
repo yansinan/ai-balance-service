@@ -44,8 +44,8 @@ hostname, never the Docker network name).
 - `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, gemini } }`
 - `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
   on the LiteLLM edge.
-- `GET /api/balance/snapshot` → legacy flattened shape for the e-Paper display
-  during migration.
+- `GET /api/balance/snapshot` → legacy flattened shape kept for old clients;
+  the cleaned e-Paper repository now calls `/quota` and flattens `providers`.
 - `GET /healthz` → `{ ok, service, version, schema, upstream, providers }`
 
 Each provider object keeps the existing dsh-balance field names so the display
@@ -97,11 +97,12 @@ On pi0wh the legacy `balance-service` container was replaced by
 `ai-balance-service`; its old container was stopped (not deleted) for rollback.
 `/var/lib/...` state is not used.
 
-The repository also contains the e-Paper renderer (`epaper/`), its systemd
+The repository still carries the old e-Paper renderer (`epaper/`), its systemd
 timer and the original host shim (`balance-service/host-shim.mjs`, legacy
-reference). The e-Paper `display.py` still reads
-`http://127.0.0.1:4120/api/balance/snapshot`; that compatibility path is kept by
-the new service.
+reference) from the fork. The cleaned e-Paper repository is now maintained at
+[`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
+(`feat/epaper-only` branch), where it calls `/quota` and keeps only the panel
+driver/renderer/timer.
 
 ## e-Paper (legacy consumer, unchanged hardware notes)
 

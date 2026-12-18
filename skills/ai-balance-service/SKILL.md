@@ -40,7 +40,7 @@ metadata:
 - 入口：`src/server.mjs`；配置：`src/config.mjs`；请求 LiteLLM：`src/upstream.mjs`。
 - provider adapter：`src/providers/*.mjs`，在 `src/providers/index.mjs` 注册。
 - 解析函数从 `dsh-balance` 复用，集中在 `src/normalize.mjs`。
-- 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`；`/api/balance/snapshot` 为旧版扁平兼容格式；`/healthz`。
+- 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`；`/api/balance/snapshot` 为旧版扁平兼容格式；`/healthz`。纯 EPaper 仓库（`epaper-balance` 的 `feat/epaper-only`）已改用 `/quota` 并展开 `providers`。
 - 容器：`compose.yaml`，`node:20-alpine`（pi0wh）/ `node:24-alpine`（x1tablet）；只挂载 `src/` 与 `package.json`，不挂凭据。
 
 ## 常用验证
