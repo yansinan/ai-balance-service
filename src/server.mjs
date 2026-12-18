@@ -6,6 +6,11 @@ import { BALANCE_HOST, BALANCE_PORT, LITELLM_BASE_URL, SCHEMA_VERSION } from './
 import providers from './providers/index.mjs'
 
 const VERSION = '0.1.0'
+// Optional access log (off by default). /healthz is excluded so an idle
+// instance writes no steady-state log lines; use it on a standby backend
+// (e.g. the x1tablet backup in nginx ai_balance_pool) to count whether any
+// real request ever reached it: `docker logs ai-balance-service`.
+const ACCESS_LOG = process.env.BALANCE_ACCESS_LOG === '1'
 
 function json(res, status, payload) {
   const body = JSON.stringify(payload)
@@ -34,6 +39,11 @@ async function buildSnapshot({ refresh = false } = {}) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (ACCESS_LOG && url.pathname !== '/healthz') {
+    res.on('finish', () => {
+      console.log(`${new Date().toISOString()} ${req.method} ${url.pathname}${url.search} ${res.statusCode} from=${req.socket.remoteAddress ?? '-'}`)
+    })
+  }
   if (req.method === 'GET' && url.pathname === '/healthz') {
     json(res, 200, {
       ok: true,

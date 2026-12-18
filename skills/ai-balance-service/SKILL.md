@@ -69,6 +69,26 @@ curl -s http://100.66.66.249:4120/healthz
 
 该路由要等 LiteLLM 重建（`docker compose up -d`）后才生效；之前由外部 nginx 的 fallback 保证可用。不要使用容器网络名（`nginx:8081`）。
 
+## 备用后端（x1）使用计数
+
+内部 nginx 的 `ai_balance_pool` 把 x1tablet 配为 `backup`，只有 pi0wh 主后端失败（`max_fails=2 fail_timeout=30s`）才会被用到。要判断 x1 是否可以安全停掉，最简单的是给它开访问日志（`src/server.mjs` 的 `BALANCE_ACCESS_LOG=1`）：
+
+```sh
+# x1tablet：.env（repo 已 gitignore）里有
+BALANCE_NODE_IMAGE=node:24-alpine
+BALANCE_ACCESS_LOG=1
+LITELLM_BASE_URL=https://litellm.tail2e6efb.ts.net
+# 重建（-u 见下方注意）
+env -u LITELLM_BASE_URL docker compose rm -sf && env -u LITELLM_BASE_URL docker compose create && docker start ai-balance-service
+
+# 查看是否有真实请求到过 x1（空闲时只有 1 行 listening）
+docker logs ai-balance-service 2>&1 | grep -v '^ai-balance-service listening'
+```
+
+- 任何一行形如 `2026-12-18T12:31:54.912Z GET /quota 200 from=172.22.0.1` 就是一次真实调用（带时间、方法、路径、状态、来源）。
+- `/healthz` 不记日志，所以空闲时日志不会增长（容器日志仍是 `1m x 2` 轮转）；`BALANCE_ACCESS_LOG` 默认 `0`，不影响 pi0wh 的常规实例。
+- **重建坑**：Hermes 终端环境里可能已导出 `LITELLM_BASE_URL=http://litellm:4000`；docker compose 的 shell 环境优先级高于 `.env`/默认值，会把它带进容器（x1 容器内解析不了该主机名，`/quota` 会变全失败但 HTTP 仍 200）。重建前务必 `env -u LITELLM_BASE_URL`，或显式 `LITELLM_BASE_URL=https://litellm.tail2e6efb.ts.net docker compose ...`，并用 `docker inspect ai-balance-service --format '{{range .Config.Env}}{{println .}}{{end}}'` 核对。
+
 ## 已知注意
 
 - `pi0wh` 上原 `balance-service` 容器已停止但未删除，作为回滚点；新容器名为 `ai-balance-service`。

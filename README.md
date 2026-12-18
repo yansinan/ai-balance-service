@@ -80,9 +80,34 @@ display clients do not need provider-specific code changes.
 | `BALANCE_HOST` / `BALANCE_PORT` | `0.0.0.0` / `4120` | service listener |
 | `BALANCE_UPSTREAM_TIMEOUT_MS` | `15000` | per-provider gateway timeout |
 | `BALANCE_NODE_IMAGE` | `node:20-alpine` | pi0wh armv6 image; use `node:24-alpine` on x1tablet |
+| `BALANCE_ACCESS_LOG` | `0` | `1` = log every non-`/healthz` request to stdout (timestamp method path query status from) for standby-backend usage counting |
 
 No provider key, cookie or `bl` CLI is mounted into this container. Qwen Cookie
 stays in the balance-side Qwen bridge that LiteLLM calls.
+
+### Counting usage of a standby backend
+
+The nginx `ai_balance_pool` upstream on serverhome uses pi0wh as primary and
+x1tablet as `backup`, so the x1tablet instance only receives traffic when pi0wh
+fails. To count whether it ever gets used, enable the access log there:
+
+```sh
+# on x1tablet, .env next to compose.yaml
+BALANCE_NODE_IMAGE=node:24-alpine
+BALANCE_ACCESS_LOG=1
+docker compose up -d
+```
+
+`/healthz` probes are not logged, so an idle container keeps a single startup
+line and no ongoing log growth. Check usage with:
+
+```sh
+docker logs ai-balance-service 2>&1 | grep -v '^ai-balance-service listening'
+```
+
+No output = no real request reached this backend since container start; any
+line is `ISO-time METHOD path query status from=addr`. Docker's json-file
+rotation is still `1m x 2`.
 
 ## Deploy
 

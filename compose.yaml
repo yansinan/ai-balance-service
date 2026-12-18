@@ -14,6 +14,7 @@ services:
       LITELLM_BASE_URL: ${LITELLM_BASE_URL:-https://litellm.tail2e6efb.ts.net}
       BALANCE_HOST: 0.0.0.0
       BALANCE_PORT: "4120"
+      BALANCE_ACCESS_LOG: ${BALANCE_ACCESS_LOG:-0}
     ports:
       - "${BALANCE_BIND_IP:-0.0.0.0}:4120:4120"
     volumes:
