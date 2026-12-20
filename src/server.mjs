@@ -5,7 +5,7 @@ import http from 'node:http'
 import { BALANCE_HOST, BALANCE_PORT, LITELLM_BASE_URL, SCHEMA_VERSION } from './config.mjs'
 import providers from './providers/index.mjs'
 
-const VERSION = '0.2.0'
+const VERSION = '0.2.1'
 // Optional access log (off by default). /healthz is excluded so an idle
 // instance writes no steady-state log lines; use it on a standby backend
 // (e.g. the x1tablet backup in nginx ai_balance_pool) to count whether any

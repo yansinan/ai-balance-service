@@ -55,6 +55,11 @@ clients need minimal changes: `status`, `kind`, `topUpUrl`, `wallets` / `models`
 fails independently; a total failure of the service returns 5xx so nginx can
 fail over.
 
+A single transient network error or 502/503/504 response from the gateway is
+retried once within the per-provider timeout. A snapshot where every provider
+fails returns `503` (so nginx can try the standby replica) instead of a cached
+`200`.
+
 ## Extending
 
 Add a provider by dropping a module in `src/providers/` that exports:

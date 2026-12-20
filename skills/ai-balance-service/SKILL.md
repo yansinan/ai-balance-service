@@ -1,7 +1,7 @@
 ---
 name: ai-balance-service
 description: Operate or extend the standalone AI balance/quota aggregation service behind LiteLLM.
-version: 0.2.0
+version: 0.2.1
 author: yansinan
 license: MIT
 metadata:
