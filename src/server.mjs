@@ -5,7 +5,7 @@ import http from 'node:http'
 import { BALANCE_HOST, BALANCE_PORT, LITELLM_BASE_URL, SCHEMA_VERSION } from './config.mjs'
 import providers from './providers/index.mjs'
 
-const VERSION = '0.1.0'
+const VERSION = '0.2.0'
 // Optional access log (off by default). /healthz is excluded so an idle
 // instance writes no steady-state log lines; use it on a standby backend
 // (e.g. the x1tablet backup in nginx ai_balance_pool) to count whether any
@@ -66,12 +66,16 @@ const server = http.createServer(async (req, res) => {
   const refresh = url.searchParams.get('refresh') === '1'
   try {
     const snapshot = await buildSnapshot({ refresh })
+    const anyOk = Object.values(snapshot.providers).some(provider => provider?.status === 'ok')
+    const status = anyOk ? 200 : 503
     if (url.pathname === '/api/balance/snapshot') {
       // Legacy shape for the e-Paper client and old DSH plugin during migration.
-      json(res, 200, { ...snapshot.providers, fetchedAt: snapshot.generatedAt })
+      json(res, status, { ...snapshot.providers, fetchedAt: snapshot.generatedAt })
       return
     }
-    json(res, 200, snapshot)
+    // nginx only fails over to the standby replica on 5xx; a 200 snapshot with
+    // every provider failed would be cached and hide the healthy replica.
+    json(res, status, snapshot)
   } catch (error) {
     json(res, 503, { error: `${error?.name ?? 'Error'}: ${String(error?.message ?? error).slice(0, 160)}` })
   }
