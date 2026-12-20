@@ -49,8 +49,7 @@ hostname, never the Docker network name).
   `savingsPercent` (= Headroom `tokens.savings_percent`, saved tokens divided by
   all forwarded input tokens since the headroom container started),
   `newInputSavingsPercent` (= `tokens.new_input_savings_percent`, compression
-  ratio on new uncached input; this is what the e-paper `HR` row displays),
-  `tokensBefore` and `tokensSaved`.
+  ratio on new uncached input), `tokensBefore` and `tokensSaved`.
 - `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
   on the LiteLLM edge.
 - `GET /api/balance/snapshot` → legacy flattened shape kept for old clients;
