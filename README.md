@@ -12,8 +12,7 @@ project skill remain here.
 
 - **LiteLLM** is the only owner of provider inference API keys and the only egress
   for provider calls. It exposes the raw pass-through routes (`/balance/deepseek`,
-  `/quota/minimax`, `/quota/stepfun`, `/quota/qwen`, `/spend/gemini`) plus the
-  serverhome Headroom proxy stats route `/headroom/stats`.
+  `/quota/minimax`, `/quota/stepfun`, `/quota/qwen`, `/spend/gemini`).
 - **ai-balance-service** holds **no API keys**. It only requests the LiteLLM HTTPS
   gateway (`LITELLM_BASE_URL`), normalizes each provider's raw payload, and serves
   a single snapshot. The Qwen console Cookie is not an API key; it remains in the
@@ -43,13 +42,7 @@ hostname, never the Docker network name).
 
 ## API
 
-- `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, gemini, headroom } }`
-- `headroom` is a metric entry (kind `metric`), not a balance: it reads
-  `https://litellm.tail2e6efb.ts.net/headroom/stats` and exposes
-  `savingsPercent` (= Headroom `tokens.savings_percent`, saved tokens divided by
-  all forwarded input tokens since the headroom container started),
-  `newInputSavingsPercent` (= `tokens.new_input_savings_percent`, compression
-  ratio on new uncached input), `tokensBefore` and `tokensSaved`.
+- `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, gemini } }`
 - `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
   on the LiteLLM edge.
 - `GET /api/balance/snapshot` → legacy flattened shape kept for old clients;
