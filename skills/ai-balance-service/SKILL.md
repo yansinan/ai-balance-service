@@ -38,7 +38,7 @@ metadata:
 ## 服务实现
 
 - 入口：`src/server.mjs`；配置：`src/config.mjs`；请求 LiteLLM：`src/upstream.mjs`。
-- provider adapter：`src/providers/*.mjs`，在 `src/providers/index.mjs` 注册。`headroom.mjs` 是唯一非余额 provider（`kind:"metric"`）：经 LiteLLM 网关 `https://litellm.tail2e6efb.ts.net/headroom/stats` 读 `tokens.savings_percent`（总转发输入口径，容器启动起累计）→ `savingsPercent`，同时带 `newInputSavingsPercent`（`tokens.new_input_savings_percent`，新输入压缩率）、`tokensBefore`、`tokensSaved`。`LITELLM_BASE_URL` 必须是根域名（不能带 `/hermes`，否则 `/hermes/headroom/stats` 404）。
+- provider adapter：`src/providers/*.mjs`，在 `src/providers/index.mjs` 注册。`headroom.mjs` 是唯一非余额 provider（`kind:"metric"`）：经 LiteLLM 网关 `https://litellm.tail2e6efb.ts.net/headroom/stats` 读 `tokens.savings_percent`（总转发输入口径，容器启动起累计）→ `savingsPercent`，同时带 `newInputSavingsPercent`（`tokens.new_input_savings_percent`，新输入压缩率；**墨水屏 HR 行显示的就是这个**）、`tokensBefore`、`tokensSaved`。`LITELLM_BASE_URL` 必须是根域名（不能带 `/hermes`，否则 `/hermes/headroom/stats` 404）。
 - 解析函数从 `dsh-balance` 复用，集中在 `src/normalize.mjs`。
 - 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`（含 `headroom` 指标项）；`/api/balance/snapshot` 为旧版扁平兼容格式；`/healthz`。纯 EPaper 仓库（`epaper-balance`）消费 `/api/balance/snapshot` 并渲染 6 行（DS/MM/SF/QW/GM/HR）。
 - 容器：`compose.yaml`，`node:20-alpine`（pi0wh）/ `node:24-alpine`（x1tablet）；只挂载 `src/` 与 `package.json`，不挂凭据。
