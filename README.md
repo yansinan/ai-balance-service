@@ -46,7 +46,7 @@ hostname, never the Docker network name).
 - `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
   on the LiteLLM edge.
 - `GET /api/balance/snapshot` → legacy flattened shape kept for old clients;
-  the cleaned e-Paper repository now calls `/quota` and flattens `providers`.
+  the pi0wh e-Paper renderer still calls this endpoint, so it must stay.
 - `GET /healthz` → `{ ok, service, version, schema, upstream, providers }`
 
 Each provider object keeps the existing dsh-balance field names so the display
@@ -139,5 +139,23 @@ the same compose files; keep both hosts on the same commit.
 
 The e-Paper renderer lives in
 [`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
-(`feat/epaper-only` branch), which consumes `/quota` and owns only the panel
-driver, renderer and systemd timer.
+(`feat/epaper-only` branch), which consumes `/api/balance/snapshot` on pi0wh and
+owns only the panel driver, renderer and systemd timer.
+
+## Related repositories
+
+- [`qwen-cli.docker`](https://github.com/yansinan/qwen-cli.docker) — Qwen/Bailian
+  quota bridge + `bl` CLI gateway (serverhome, `nginxNet`, nginx `/qwen-cli/`).
+  It serves the `accounts[]` / `free_accounts[]` snapshot consumed by this
+  service through LiteLLM `/quota/qwen`. Change the schema in both repos
+  together.
+- [`nginx.docker`](https://github.com/yansinan/nginx.docker) — public 80/443
+  `/quota` cache, internal 8081 `ai_balance_pool` (pi0wh primary,
+  `ai-balance-service:4120` backup) and the `/qwen-cli/` route.
+- [`dsh-balance`](https://github.com/yansinan/dsh-balance) — DSH Web UI plugin,
+  consumes `/quota`; its x1tablet DSH profile links to
+  `/home/dr/workspace/dsh-balance` (keep that directory).
+- Source of truth for this repo: serverhome `/srv/dockers/ai-balance-service.docker`
+  (submodule of `yansinan/dockers`); pi0wh runs the same compose files and must
+  stay on the same commit. Project skill:
+  [`skills/ai-balance-service/SKILL.md`](skills/ai-balance-service/SKILL.md).

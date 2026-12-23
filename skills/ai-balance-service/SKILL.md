@@ -40,7 +40,7 @@ metadata:
 - 入口：`src/server.mjs`；配置：`src/config.mjs`；请求 LiteLLM：`src/upstream.mjs`。
 - provider adapter：`src/providers/*.mjs`，在 `src/providers/index.mjs` 注册。
 - 解析函数从 `dsh-balance` 复用，集中在 `src/normalize.mjs`。
-- 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`；`/api/balance/snapshot` 为旧版扁平兼容格式；`/healthz`。纯 EPaper 仓库（`epaper-balance` 的 `feat/epaper-only`）已改用 `/quota` 并展开 `providers`。
+- 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`；`/api/balance/snapshot` 为旧版扁平兼容格式（pi0wh 的 epaper `display.py` 仍在调用它，必须保留）；`/healthz`。
 - 容器：基础 `compose.yaml` + 主机覆盖文件：serverhome 用 `-f docker-compose.serverhome.yml`（`nginxNet`，不发布端口，容器名 `ai-balance-service`）；pi0wh 用 `-f docker-compose.pi0wh.yml`（发布 `0.0.0.0:4120`）。镜像：serverhome `node:24-alpine`；pi0wh 是 armv6，需保留支持 linux/arm/v6 的镜像（`node:20-alpine`）。只挂载 `src/` 与 `package.json`，不挂凭据。
 - Qwen 多账号：`parseQwenSnapshot()` 取 `accounts[]` 中第一个有余额的账号，否则最后一个可用账号；每个账号在 `accounts` 里保留，单账号可用 qwen-cli `GET /quota/token-plan?account=<name>` / `GET /quota/free?account=<name>` 查看。
 
@@ -68,7 +68,7 @@ LiteLLM DB `LiteLLM_Config.general_settings.pass_through_endpoints`（通过 `PO
   auth: false
 ```
 
-该路由要等 LiteLLM 重建（`docker compose up -d`）后才生效；之前由外部 nginx 的 fallback 保证可用。不要使用容器网络名（`nginx:8081`）。
+通过 LiteLLM Admin API `POST /config/update`（master key）更新 DB 后，由 30s 周期的 DB 配置 reload 自动生效，无需重启 LiteLLM（serverhome 实例在 endpoint 内立刻 `add_deployment`，Helix 实例 ≤30s 跟上）；之前由外部 nginx 的 fallback 保证可用。不要使用容器网络名（`nginx:8081`）作为 target。
 
 ## 备用后端（serverhome）使用计数
 
@@ -87,6 +87,13 @@ docker logs ai-balance-service 2>&1 | grep -v '^ai-balance-service listening'
 - 任何一行形如 `2026-12-18T12:31:54.912Z GET /quota 200 from=172.22.0.1` 就是一次真实调用（带时间、方法、路径、状态、来源）。
 - `/healthz` 不记日志，所以空闲时日志不会增长（容器日志仍是 `1m x 2` 轮转）；`BALANCE_ACCESS_LOG` 默认 `0`。
 - **重建坑**：Hermes 终端环境里可能已导出 `LITELLM_BASE_URL=http://litellm:4000`；docker compose 的 shell 环境优先级高于 `.env`/默认值，会把它带进容器（`/quota` 会变全失败但 HTTP 仍 200）。重建前务必 `env -u LITELLM_BASE_URL`，或显式 `LITELLM_BASE_URL=https://litellm.tail2e6efb.ts.net docker compose ...`，并用 `docker inspect ai-balance-service --format '{{range .Config.Env}}{{println .}}{{end}}'` 核对。
+
+## 相关仓库
+
+- `qwen-cli.docker`：serverhome `/srv/dockers/qwen-cli.docker`，提供 `/quota/qwen` 的 `accounts[] + free_accounts[]` 快照（多账号、Cookie + CLI 竞速、`bl` API）；快照 schema 变更需两个仓库同步。
+- `dsh-balance`：插件消费 `https://litellm.tail2e6efb.ts.net/quota`；x1tablet 的 DSH profile link 指向 `/home/dr/workspace/dsh-balance`，别删该目录。
+- `nginx.docker`：8081 `ai_balance_pool` 与 `/qwen-cli/` 路由。
+- 源码真相在 serverhome `/srv/dockers/ai-balance-service.docker`（dockers 子模块）；pi0wh 用同一套 compose 文件部署，保持同 commit。
 
 ## 已知注意
 
