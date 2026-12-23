@@ -1,11 +1,14 @@
-# ai-balance-service
+# ai-balance-service — stateless provider balance aggregator.
 #
-# Stateless provider balance aggregator. It holds no provider API keys and
-# talks only to the LiteLLM HTTPS gateway; the Qwen console cookie remains in
-# the balance-side Qwen bridge behind LiteLLM.
+# Holds no provider API keys and talks only to the LiteLLM HTTPS gateway; the
+# Qwen console cookie and `bl` CLI live in qwen-cli behind LiteLLM.
+#
+# Host overrides:
+#   serverhome: -f compose.yaml -f docker-compose.serverhome.yml  (nginxNet, no host port)
+#   pi0wh:      -f compose.yaml -f docker-compose.pi0wh.yml       (0.0.0.0:4120 for nginx primary + epaper)
 services:
   balance-service:
-    image: ${BALANCE_NODE_IMAGE:-node:20-alpine}
+    image: ${BALANCE_NODE_IMAGE:-node:24-alpine}
     container_name: ai-balance-service
     restart: unless-stopped
     working_dir: /app
@@ -15,8 +18,6 @@ services:
       BALANCE_HOST: 0.0.0.0
       BALANCE_PORT: "4120"
       BALANCE_ACCESS_LOG: ${BALANCE_ACCESS_LOG:-0}
-    ports:
-      - "${BALANCE_BIND_IP:-0.0.0.0}:4120:4120"
     volumes:
       - ./src:/app/src:ro
       - ./package.json:/app/package.json:ro

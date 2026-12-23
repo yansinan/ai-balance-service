@@ -1,0 +1,10 @@
+# serverhome backup replica: reachable by the nginx container over nginxNet as
+# ai-balance-service:4120; no host port is published.
+services:
+  balance-service:
+    networks:
+      - nginxNet
+
+networks:
+  nginxNet:
+    external: true

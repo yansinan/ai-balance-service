@@ -92,38 +92,55 @@ export function parseStepfun(body) {
   }
 }
 
-export function parseQwenUsage(body) {
-  const envelope = body?.data?.DataV2?.data
-  if (envelope?.code !== 'SUCCESS' || envelope?.success !== true) return undefined
-  const usage = envelope.data
-  if (usage === null || typeof usage !== 'object') return undefined
-  const windows = []
-  for (const [prefix, label] of [['5Hour', '5h'], ['1Week', 'week'], ['1Month', 'month']]) {
-    const raw = Number(usage[`per${prefix}Percentage`])
-    if (!Number.isFinite(raw)) continue
-    const usedPercent = raw > 1 ? raw : raw * 100
-    const resetMs = Number(usage[`per${prefix}ResetTime`])
-    windows.push({
-      label,
-      remainingPercent: Math.max(0, Math.min(100, 100 - usedPercent)),
-      resetAt: Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined,
-    })
-  }
+/** qwen-cli multi-account Token Plan snapshot → one display row.
+ *
+ * Precedence keeps the old single-row behaviour: first configured account with
+ * quota left, otherwise the last usable account (key 0 → backup fallback).
+ * Every account stays visible in `accounts` for tooltips; qwen-cli's
+ * `GET /quota/token-plan?account=<name>` serves a specific account on demand.
+ */
+export function parseQwenSnapshot(body) {
+  const accounts = Array.isArray(body?.accounts) ? body.accounts : []
+  const usable = accounts.filter(entry =>
+    entry !== null
+    && typeof entry === 'object'
+    && entry.status !== 'failed'
+    && Array.isArray(entry.windows)
+    && typeof entry.remainingPercent === 'number'
+    && Number.isFinite(entry.remainingPercent))
+  if (usable.length === 0) return undefined
+  const chosen = usable.find(entry => entry.remainingPercent > 0) ?? usable[usable.length - 1]
+  const windows = chosen.windows
+    .filter(window => window !== null
+      && typeof window === 'object'
+      && typeof window.remainingPercent === 'number'
+      && Number.isFinite(window.remainingPercent))
+    .map(window => ({
+      label: String(window.label ?? 'window'),
+      remainingPercent: Math.max(0, Math.min(100, window.remainingPercent)),
+      ...(typeof window.resetAt === 'string' ? { resetAt: window.resetAt } : {}),
+    }))
   if (windows.length === 0) return undefined
   const remainingPercent = Math.min(...windows.map(window => window.remainingPercent))
-  const nextReset = windows.map(window => window.resetAt).filter(value => value !== undefined).sort()[0]
+  const resets = windows.map(window => window.resetAt).filter(value => value !== undefined).sort()
+  const account = typeof chosen.account === 'string' ? chosen.account : undefined
+  const suffix = account && account !== 'main'
+    ? ` (${account.charAt(0).toUpperCase()}${account.slice(1)})`
+    : ''
   return {
     status: 'ok',
     kind: 'token-plan',
     topUpUrl: QWEN_TOP_UP_URL,
-    planName: 'Qwen Token Plan',
+    planName: `Qwen Token Plan${suffix}`,
     windows,
     remainingPercent,
-    resetAt: nextReset,
+    ...(resets.length > 0 ? { resetAt: resets[0] } : {}),
+    ...(account ? { account } : {}),
+    accounts: accounts.map(entry => ({
+      account: typeof entry?.account === 'string' ? entry.account : 'unknown',
+      status: typeof entry?.status === 'string' ? entry.status : 'failed',
+      ...(typeof entry?.remainingPercent === 'number' ? { remainingPercent: entry.remainingPercent } : {}),
+      ...(typeof entry?.error === 'string' ? { error: entry.error } : {}),
+    })),
   }
-}
-
-export function markQwenAccount(parsed, account) {
-  if (account !== 'mintgreen') return parsed
-  return { ...parsed, planName: 'Qwen Token Plan (Mintgreen)', account: 'mintgreen' }
 }

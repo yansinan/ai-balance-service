@@ -1,0 +1,6 @@
+# pi0wh primary replica (armv6l): nginx reaches 100.66.66.79:4120 and the local
+# e-paper renderer reads http://127.0.0.1:4120, so publish 4120 on the host.
+services:
+  balance-service:
+    ports:
+      - "0.0.0.0:4120:4120"

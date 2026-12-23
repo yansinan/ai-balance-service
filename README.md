@@ -15,8 +15,8 @@ project skill remain here.
   `/quota/minimax`, `/quota/stepfun`, `/quota/qwen`, `/spend/gemini`).
 - **ai-balance-service** holds **no API keys**. It only requests the LiteLLM HTTPS
   gateway (`LITELLM_BASE_URL`), normalizes each provider's raw payload, and serves
-  a single snapshot. The Qwen console Cookie is not an API key; it remains in the
-  Qwen bridge on the balance side, behind LiteLLM's `/quota/qwen` route.
+  a single snapshot. The Qwen console Cookie and `bl` CLI are not API keys; they
+  stay in `qwen-cli.docker` behind LiteLLM's `/quota/qwen` route.
 - **nginx** is the public entry and cache/failover layer.
 - **DSH plugin** only consumes `/quota` and renders it.
 
@@ -29,7 +29,7 @@ DSH plugin / any consumer
         ├─ LiteLLM /quota (registered pass-through)
         │     → http://serverhome.tail2e6efb.ts.net:8081/_ai-balance/quota
         │           internal nginx (not container-network dependent):
-        │             cache 60s → pi0wh:4120 (primary) → x1tablet:4120 (backup)
+        │             cache 60s → pi0wh:4120 (primary) → serverhome ai-balance-service:4120 (backup)
         │
         └─ fallback if LiteLLM /quota is missing (404) or unavailable:
               → http://127.0.0.1:8081/_ai-balance/quota (same internal nginx)
@@ -42,7 +42,7 @@ hostname, never the Docker network name).
 
 ## API
 
-- `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, gemini } }`
+- `GET /quota` (default) → `{ schema: "ai-balance/v1", generatedAt, providers: { deepseek, minimax, stepfun, qwen, free, gemini } }`
 - `GET /quota?refresh=1` → bypass the shared nginx cache and the raw-route cache
   on the LiteLLM edge.
 - `GET /api/balance/snapshot` → legacy flattened shape kept for old clients;
@@ -54,6 +54,15 @@ clients need minimal changes: `status`, `kind`, `topUpUrl`, `wallets` / `models`
 / `windows` / `credits` / `remainingPercent`, `reason` on failure. Every provider
 fails independently; a total failure of the service returns 5xx so nginx can
 fail over.
+
+`free` is the aggregated PAYG free-tier quota behind the LiteLLM `Free` group (every account in `qwen-cli`'s `accounts.json` with `freeTier: true`). `qwen-cli` queries `bl benefit free-tier --model-type text --all` for each CLI profile and returns per-account token-weighted Text-model averages in `free_accounts`; zero-balance models stay in the weighted average with their full token weight. The service combines accounts weighted by `totalTokens`, fails when any account fails, and reports a single `remainingPercent` with the per-account breakdown (`models`/`usableModels`/`totalTokens`) in `accounts`.
+
+`qwen` consumes `qwen-cli`'s multi-account Token Plan snapshot (`accounts[]`):
+it keeps the same single-row behaviour as before — the first configured account
+with quota left, otherwise the last usable account — and exposes every account
+in `accounts` for the display client. A specific account can be read directly
+from `qwen-cli` with `GET /quota/token-plan?account=<name>` (or
+`GET /quota/free?account=<name>`).
 
 A single transient network error or 502/503/504 response from the gateway is
 retried once within the per-provider timeout. A snapshot where every provider
@@ -84,23 +93,24 @@ display clients do not need provider-specific code changes.
 | `LITELLM_BASE_URL` | `https://litellm.tail2e6efb.ts.net` | single provider data source |
 | `BALANCE_HOST` / `BALANCE_PORT` | `0.0.0.0` / `4120` | service listener |
 | `BALANCE_UPSTREAM_TIMEOUT_MS` | `15000` | per-provider gateway timeout |
-| `BALANCE_NODE_IMAGE` | `node:20-alpine` | pi0wh armv6 image; use `node:24-alpine` on x1tablet |
+| `BALANCE_NODE_IMAGE` | `node:24-alpine` | serverhome x86_64 image; pi0wh (armv6) must keep an image with linux/arm/v6 (`node:20-alpine`) |
 | `BALANCE_ACCESS_LOG` | `0` | `1` = log every non-`/healthz` request to stdout (timestamp method path query status from) for standby-backend usage counting |
 
 No provider key, cookie or `bl` CLI is mounted into this container. Qwen Cookie
-stays in the balance-side Qwen bridge that LiteLLM calls.
+and `bl` stay in `qwen-cli.docker`, which LiteLLM calls.
 
 ### Counting usage of a standby backend
 
-The nginx `ai_balance_pool` upstream on serverhome uses pi0wh as primary and
-x1tablet as `backup`, so the x1tablet instance only receives traffic when pi0wh
-fails. To count whether it ever gets used, enable the access log there:
+The nginx `ai_balance_pool` upstream on serverhome uses pi0wh as primary and the
+serverhome container `ai-balance-service:4120` as `backup`, so the serverhome
+instance only receives traffic when pi0wh fails. To count whether it ever gets
+used, enable the access log there:
 
 ```sh
-# on x1tablet, .env next to compose.yaml
+# on serverhome, .env next to compose.yaml
 BALANCE_NODE_IMAGE=node:24-alpine
 BALANCE_ACCESS_LOG=1
-docker compose up -d
+docker compose -f compose.yaml -f docker-compose.serverhome.yml up -d
 ```
 
 `/healthz` probes are not logged, so an idle container keeps a single startup
@@ -117,16 +127,15 @@ rotation is still `1m x 2`.
 ## Deploy
 
 ```sh
-# x1tablet (node:24-alpine already present)
-BALANCE_NODE_IMAGE=node:24-alpine docker compose up -d
+# serverhome backup (nginxNet, no host port)
+docker compose -f compose.yaml -f docker-compose.serverhome.yml up -d
 
-# pi0wh (armv6; node:20-alpine)
-docker compose up -d
+# pi0wh primary (armv6; node:20-alpine, publishes 0.0.0.0:4120)
+docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d
 ```
 
-On pi0wh the legacy `balance-service` container was replaced by
-`ai-balance-service`; its old container was stopped (not deleted) for rollback.
-`/var/lib/...` state is not used.
+Code is migrated from `ai-balance-service.docker` on serverhome to pi0wh with
+the same compose files; keep both hosts on the same commit.
 
 The e-Paper renderer lives in
 [`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
