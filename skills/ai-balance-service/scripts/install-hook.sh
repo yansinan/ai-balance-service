@@ -10,9 +10,11 @@ cat > "$HOOK" <<'HOOK'
 REPO_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 LOG="${HOME}/.hermes/cache/logs/ai-balance-sync.log"
 mkdir -p "$(dirname "$LOG")"
-if ! "$REPO_DIR/skills/ai-balance-service/scripts/sync-pi0wh.sh" >>"$LOG" 2>&1; then
-  echo "ai-balance-service: pi0wh sync failed; see $LOG" >&2
-fi
+(
+  cd "$REPO_DIR"
+  env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.serverhome.yml up -d --force-recreate
+  "$REPO_DIR/skills/ai-balance-service/scripts/sync-pi0wh.sh"
+) >>"$LOG" 2>&1 || echo "ai-balance-service: deploy/sync failed; see $LOG" >&2
 exit 0
 HOOK
 chmod +x "$HOOK"

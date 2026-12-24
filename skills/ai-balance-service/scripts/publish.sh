@@ -13,4 +13,6 @@ if [ -n "$(git status --porcelain)" ]; then
   SKIP_PI0WH_SYNC=1 git commit -m "$1"
 fi
 git push origin HEAD
+echo "== restart serverhome backup"
+env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.serverhome.yml up -d --force-recreate
 "$REPO_DIR/skills/ai-balance-service/scripts/sync-pi0wh.sh"

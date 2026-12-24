@@ -14,7 +14,7 @@ echo "== sync ${REPO_DIR}/ -> ${TARGET_HOST}:${TARGET_DIR}/"
 rsync -az --delete "${RSYNC_EXCLUDE[@]}" "${REPO_DIR}/" "${TARGET_HOST}:${TARGET_DIR}/"
 
 echo "== restart ai-balance-service on ${TARGET_HOST}"
-ssh "${SSH_OPTS[@]}" "$TARGET_HOST" "cd ${TARGET_DIR} && env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d"
+ssh "${SSH_OPTS[@]}" "$TARGET_HOST" "cd ${TARGET_DIR} && env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d --force-recreate"
 
 echo "== health check"
 for i in 1 2 3 4 5; do

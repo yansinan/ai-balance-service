@@ -101,9 +101,9 @@ docker logs ai-balance-service 2>&1 | grep -v '^ai-balance-service listening'
 /srv/dockers/ai-balance-service.docker/skills/ai-balance-service/scripts/sync-pi0wh.sh
 ```
 
-- `sync-pi0wh.sh`：`rsync -az --delete`（排除 `.git`、`.env`、`__pycache__`、`*.bak*`）→ `pi0wh:/home/dr/ai-balance-service`；在 pi0wh 用 `env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d` 重启，校验 `127.0.0.1:4120/healthz`，并再次 dry-run 确认无漂移。
+- `sync-pi0wh.sh`：`rsync -az --delete`（排除 `.git`、`.env`、`__pycache__`、`*.bak*`）→ `pi0wh:/home/dr/ai-balance-service`；在 pi0wh 用 `env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d --force-recreate` 重启，校验 `127.0.0.1:4120/healthz`，并再次 dry-run 确认无漂移。
 - **pi0wh 的 `.env` 必须保留 `BALANCE_NODE_IMAGE=node:20-alpine`**（armv6），serverhome 是 `node:24-alpine`，所以 `.env` 不参与同步。
-- **自动化**：serverhome 已安装 post-commit hook（`scripts/install-hook.sh` 可重装），每次手动 `git commit` 后自动运行 `sync-pi0wh.sh`，日志 `/home/dr/.hermes/cache/logs/ai-balance-sync.log`；`publish.sh` 内部用 `SKIP_PI0WH_SYNC=1` 避免重复同步。
+- **自动化**：serverhome 已安装 post-commit hook（`scripts/install-hook.sh` 可重装），每次手动 `git commit` 后自动重启 serverhome 备实例并运行 `sync-pi0wh.sh`，日志 `/home/dr/.hermes/cache/logs/ai-balance-sync.log`；`publish.sh` 内部用 `SKIP_PI0WH_SYNC=1` 避免重复同步。
 - **前提**：serverhome `~/.ssh/config` 有 `Host pi0wh` 且免密登录；pi0wh `~/.ssh/authorized_keys` 已加入 serverhome 的公钥（2026-12-24）。
 
 ## 相关仓库
