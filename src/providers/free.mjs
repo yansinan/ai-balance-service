@@ -31,6 +31,7 @@ export default {
       const models = typeof entry?.models === 'number' && Number.isFinite(entry.models) ? entry.models : undefined
       const usableModels = typeof entry?.usableModels === 'number' && Number.isFinite(entry.usableModels) ? entry.usableModels : undefined
       const totalTokens = typeof entry?.totalTokens === 'number' && Number.isFinite(entry.totalTokens) ? entry.totalTokens : undefined
+      const note = typeof entry?.note === 'string' && entry.note !== '' ? entry.note.slice(0, 160) : undefined
       return {
         account,
         status: state,
@@ -39,6 +40,7 @@ export default {
         ...(usableModels === undefined ? {} : { usableModels }),
         ...(totalTokens === undefined ? {} : { totalTokens }),
         ...(reason === undefined ? {} : { reason }),
+        ...(note === undefined ? {} : { note }),
       }
     })
     const failed = accounts.filter(entry => entry.status === 'failed')
@@ -50,8 +52,12 @@ export default {
     }
     // Zero-balance accounts stay in the weighted average with their full
     // totalTokens weight (contributing 0%).
+    // Accounts with zero Text free-tier models (e.g. zcore, Vision-only free
+    // quotas) stay visible in `accounts` but must not dilute the weighted
+    // average of accounts that actually have free Text models.
     const readable = accounts.filter(entry => (entry.status === 'ok' || entry.status === 'exhausted')
-      && entry.remainingPercent !== undefined)
+      && entry.remainingPercent !== undefined
+      && (entry.models === undefined || entry.models > 0))
     if (readable.length > 0) {
       const weighted = readable.map(entry => ({
         percent: entry.remainingPercent,

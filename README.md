@@ -55,14 +55,16 @@ clients need minimal changes: `status`, `kind`, `topUpUrl`, `wallets` / `models`
 fails independently; a total failure of the service returns 5xx so nginx can
 fail over.
 
-`free` is the aggregated PAYG free-tier quota behind the LiteLLM `Free` group (every account in `qwen-cli`'s `accounts.json` with `freeTier: true`). `qwen-cli` queries `bl benefit free-tier --model-type text --all` for each CLI profile and returns per-account token-weighted Text-model averages in `free_accounts`; zero-balance models stay in the weighted average with their full token weight. The service combines accounts weighted by `totalTokens`, fails when any account fails, and reports a single `remainingPercent` with the per-account breakdown (`models`/`usableModels`/`totalTokens`) in `accounts`.
+`free` is the aggregated PAYG free-tier quota behind the LiteLLM `Free` group (every account in `qwen-cli`'s `accounts.json` with `freeTier: true`: currently `mintgreen`, `qwen-payg`, `zcore`). `qwen-cli` queries `bl benefit free-tier --model-type text --all` for each CLI profile and returns per-account token-weighted Text-model averages in `free_accounts`; zero-balance models stay in the weighted average with their full token weight. Accounts with zero Text free-tier models (e.g. `zcore`, which only has Vision free quotas) are included as `status: ok, models: 0, remainingPercent: 100, note: no Text free-tier models`; the service shows them in `accounts` but excludes them from the weighted average. The service combines model-bearing accounts weighted by `totalTokens`, fails when any account fails, and reports a single `remainingPercent` with the per-account breakdown (`models`/`usableModels`/`totalTokens`/`note`) in `accounts`.
 
 `qwen` consumes `qwen-cli`'s multi-account Token Plan snapshot (`accounts[]`):
 it keeps the same single-row behaviour as before — the first configured account
-with quota left, otherwise the last usable account — and exposes every account
-in `accounts` for the display client. A specific account can be read directly
-from `qwen-cli` with `GET /quota/token-plan?account=<name>` (or
-`GET /quota/free?account=<name>`).
+with quota left, otherwise the last usable account — and exposes the selected
+account in `account` (also reflected in `planName`, e.g. `Qwen Token Plan
+(Mintgreen)`) plus every account in `accounts` for the display client. In the
+current snapshot the selected account is `mintgreen` (the first with quota
+left), not `zcore`. A specific account can be read directly from `qwen-cli`
+with `GET /quota/token-plan?account=<name>` (or `GET /quota/free?account=<name>`).
 
 A single transient network error or 502/503/504 response from the gateway is
 retried once within the per-provider timeout. A snapshot where every provider

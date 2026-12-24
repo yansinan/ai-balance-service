@@ -42,7 +42,8 @@ metadata:
 - 解析函数从 `dsh-balance` 复用，集中在 `src/normalize.mjs`。
 - 输出：`/quota` → `{schema:"ai-balance/v1", generatedAt, providers:{...}}`；`/api/balance/snapshot` 为旧版扁平兼容格式（pi0wh 的 epaper `display.py` 仍在调用它，必须保留）；`/healthz`。
 - 容器：基础 `compose.yaml` + 主机覆盖文件：serverhome 用 `-f docker-compose.serverhome.yml`（`nginxNet`，不发布端口，容器名 `ai-balance-service`）；pi0wh 用 `-f docker-compose.pi0wh.yml`（发布 `0.0.0.0:4120`）。镜像：serverhome `node:24-alpine`；pi0wh 是 armv6，需保留支持 linux/arm/v6 的镜像（`node:20-alpine`）。只挂载 `src/` 与 `package.json`，不挂凭据。
-- Qwen 多账号：`parseQwenSnapshot()` 取 `accounts[]` 中第一个有余额的账号，否则最后一个可用账号；每个账号在 `accounts` 里保留，单账号可用 qwen-cli `GET /quota/token-plan?account=<name>` / `GET /quota/free?account=<name>` 查看。
+- Qwen 多账号：`parseQwenSnapshot()` 取 `accounts[]` 中第一个有余额的账号，否则最后一个可用账号；当前选中账号在 `account`（`planName` 带 `(Mintgreen)` 等后缀），每个账号在 `accounts` 里保留，单账号可用 qwen-cli `GET /quota/token-plan?account=<name>` / `GET /quota/free?account=<name>` 查看。
+- Free 多账号：`free_accounts[]` 现在为 3 个账号（`mintgreen`、`qwen-payg`、`zcore`）。`zcore` 无 Text 免费模型（只有 Vision 免费额度），qwen-cli 返回 `status=ok, models=0, remainingPercent=100, note=no Text free-tier models`；balance 保留该账号在 `accounts`（显示为 3/3），但不把它计入加权平均。
 
 ## 常用验证
 
