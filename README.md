@@ -137,6 +137,17 @@ docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d
 Code is migrated from `ai-balance-service.docker` on serverhome to pi0wh with
 the same compose files; keep both hosts on the same commit.
 
+After every change on serverhome, run the publish flow saved in the skill:
+
+```sh
+/srv/dockers/ai-balance-service.docker/skills/ai-balance-service/scripts/publish.sh "docs: ..."
+```
+
+It commits, pushes to `origin`, rsyncs to pi0wh (keeping pi0wh `.env`),
+restarts the pi0wh container and verifies `/healthz`. The post-commit hook
+installed by `skills/ai-balance-service/scripts/install-hook.sh` also syncs
+pi0wh after any manual commit.
+
 The e-Paper renderer lives in
 [`yansinan/epaper-balance`](https://github.com/yansinan/epaper-balance)
 (`feat/epaper-only` branch), which consumes `/api/balance/snapshot` on pi0wh and

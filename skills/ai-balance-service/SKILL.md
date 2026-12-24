@@ -88,6 +88,23 @@ docker logs ai-balance-service 2>&1 | grep -v '^ai-balance-service listening'
 - `/healthz` 不记日志，所以空闲时日志不会增长（容器日志仍是 `1m x 2` 轮转）；`BALANCE_ACCESS_LOG` 默认 `0`。
 - **重建坑**：Hermes 终端环境里可能已导出 `LITELLM_BASE_URL=http://litellm:4000`；docker compose 的 shell 环境优先级高于 `.env`/默认值，会把它带进容器（`/quota` 会变全失败但 HTTP 仍 200）。重建前务必 `env -u LITELLM_BASE_URL`，或显式 `LITELLM_BASE_URL=https://litellm.tail2e6efb.ts.net docker compose ...`，并用 `docker inspect ai-balance-service --format '{{range .Config.Env}}{{println .}}{{end}}'` 核对。
 
+## 发布流程（提交 → 推送 → 同步 pi0wh，每次变更后执行）
+
+源码真相只在 serverhome `/srv/dockers/ai-balance-service.docker`；pi0wh 没有 .git，靠 rsync 保持同 commit。每次改动后运行：
+
+```sh
+# 一次完成 commit、push、同步 pi0wh（需填写 commit message）
+/srv/dockers/ai-balance-service.docker/skills/ai-balance-service/scripts/publish.sh "feat: ..."
+
+# 只同步 pi0wh（保留 pi0wh 的 .env，重启并校验 /healthz 与零漂移）
+/srv/dockers/ai-balance-service.docker/skills/ai-balance-service/scripts/sync-pi0wh.sh
+```
+
+- `sync-pi0wh.sh`：`rsync -az --delete`（排除 `.git`、`.env`、`__pycache__`、`*.bak*`）→ `pi0wh:/home/dr/ai-balance-service`；在 pi0wh 用 `env -u LITELLM_BASE_URL docker compose -f compose.yaml -f docker-compose.pi0wh.yml up -d` 重启，校验 `127.0.0.1:4120/healthz`，并再次 dry-run 确认无漂移。
+- **pi0wh 的 `.env` 必须保留 `BALANCE_NODE_IMAGE=node:20-alpine`**（armv6），serverhome 是 `node:24-alpine`，所以 `.env` 不参与同步。
+- **自动化**：serverhome 已安装 post-commit hook（`scripts/install-hook.sh` 可重装），每次手动 `git commit` 后自动运行 `sync-pi0wh.sh`，日志 `/home/dr/.hermes/cache/logs/ai-balance-sync.log`；`publish.sh` 内部用 `SKIP_PI0WH_SYNC=1` 避免重复同步。
+- **前提**：serverhome `~/.ssh/config` 有 `Host pi0wh` 且免密登录；pi0wh `~/.ssh/authorized_keys` 已加入 serverhome 的公钥（2026-12-24）。
+
 ## 相关仓库
 
 - `qwen-cli.docker`：serverhome `/srv/dockers/qwen-cli.docker`，提供 `/quota/qwen` 的 `accounts[] + free_accounts[]` 快照（多账号、Cookie + CLI 竞速、`bl` API）；快照 schema 变更需两个仓库同步。
